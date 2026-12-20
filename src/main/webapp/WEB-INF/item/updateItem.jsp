@@ -140,7 +140,7 @@ button, .cancel-btn {
         <p>Modify the product information below</p>
     </div>
 
-    <form action="<%= request.getContextPath() %>/ItemController//updateItem"
+    <form action="<%= request.getContextPath() %>/ItemController/updateItem"
           method="post">
 
         <div class="form-group">

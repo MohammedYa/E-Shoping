@@ -1,7 +1,8 @@
+
 package user.controller;
 
 import java.io.IOException;
-import java.sql.SQLException;
+import java.util.List;
 
 import javax.annotation.Resource;
 import javax.servlet.ServletException;
@@ -12,115 +13,315 @@ import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
 import javax.sql.DataSource;
 
-import user.service.UserService;
-import user.service.UserServiceImpl;
 import user.model.User;
 import user.security.PasswordUtil;
+import user.service.UserService;
+import user.service.UserServiceImpl;
 
-@WebServlet(urlPatterns = {"/register", "/login"})
-public class userController extends HttpServlet {
-	private static final long serialVersionUID = 1L;
-   
+/**
+ * Handles user registration, authentication, account deletion,
+ * and logout requests.
+ */
+@WebServlet(urlPatterns = {
+        "/register",
+        "/login",
+        "/deleteAccount",
+        "/logout"
+})
+public class UserController extends HttpServlet {
 
-	 @Resource(name = "jdbc/test" ) 
-		private DataSource dataSourse ;
-	   private UserService userService;
+    private static final long serialVersionUID = 1L;
 
-	   @Override
-	   public void init() throws ServletException {
-		   userService = new UserServiceImpl(dataSourse);
-	   }
-	
-	protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
-		
-	}
+    @Resource(name = "jdbc/test")
+    private DataSource dataSource;
 
-	
-	protected void doPost(HttpServletRequest request, HttpServletResponse response)
-	        throws ServletException, IOException {
+    private UserService userService;
 
-	    String path = request.getServletPath();
-
-	    if ("/login".equals(path)) {
-	    	
-	        loginUser(request, response);
-
-	    } else if ("/register".equals(path)) {
-	        registerUser(request, response);
-	    }
-	}
-	
-	
-private void registerUser(HttpServletRequest request, HttpServletResponse response) throws IOException{
-
-// 1. Retrieve attributes from the request
-String name = request.getParameter("name");
-String userName = request.getParameter("userName");
-String email = request.getParameter("email");
-String password = request.getParameter("password");
-
-
-
-// 4. Create User object
-User user = new User(null, name, userName, email,password);
-
-boolean registed =this.userService.addUser(user);
-
-
-if(registed) {
-	response.sendRedirect(request.getContextPath() + "/auth/login.jsp");
-}
-else {
-	
-}
-}
-	
-private void loginUser(HttpServletRequest request, HttpServletResponse response) {
-	String userName = request.getParameter("userName");
-    String password = request.getParameter("password");
-
-    User existUser =this.userService.searchUserByUserName(userName);
-    if(existUser==null ) {
-    	request.setAttribute("userNameError", "Username is incorrect");
-    	try {
-			request.getRequestDispatcher("/auth/login.jsp")
-			.forward(request, response);
-		} catch (ServletException e) {
-			// TODO Auto-generated catch block
-			e.printStackTrace();
-		} catch (IOException e) {
-			// TODO Auto-generated catch block
-			e.printStackTrace();
-		}
-          return;
+    /**
+     * Initializes the UserService with the injected DataSource.
+     */
+    @Override
+    public void init() throws ServletException {
+        userService = new UserServiceImpl(dataSource);
     }
-      PasswordUtil passwordUtil=new PasswordUtil();
-      boolean correctPass=passwordUtil.verifyPassword(password, existUser.getPassword());
-    if(!correctPass) {
-    	request.setAttribute("passwordError", "Password is incorrect");
-    	try {
-			request.getRequestDispatcher("/auth/login.jsp")
-			.forward(request, response);
-		} catch (ServletException e) {
-			// TODO Auto-generated catch block
-			e.printStackTrace();
-		} catch (IOException e) {
-			// TODO Auto-generated catch block
-			e.printStackTrace();
-		}
-          return;
-    }
-    
-    HttpSession session = request.getSession();
-    session.setAttribute("userId", existUser.getId());
-    System.out.println("Logged User ID: " + session.getAttribute("userId"));
-    try {
-    	response.sendRedirect(request.getContextPath() + "/showItems");
-	} catch (IOException e) {
-		// TODO Auto-generated catch block
-		e.printStackTrace();
-	}
-    
-}	
 
+    /**
+     * Handles GET requests for login, registration, and logout.
+     */
+    @Override
+    protected void doGet(
+            HttpServletRequest request,
+            HttpServletResponse response)
+            throws ServletException, IOException {
+
+        String path = request.getServletPath();
+
+        if ("/login".equals(path)) {
+
+            request.getRequestDispatcher("/auth/login.jsp")
+                   .forward(request, response);
+
+        } else if ("/register".equals(path)) {
+
+            request.getRequestDispatcher("/auth/register.jsp")
+                   .forward(request, response);
+
+        } else if ("/logout".equals(path)) {
+
+            logout(request);
+
+            response.sendRedirect(
+                    request.getContextPath() + "/login");
+
+        } else {
+
+            response.sendError(HttpServletResponse.SC_NOT_FOUND);
+        }
+    }
+
+    /**
+     * Handles POST requests for registration, login, and account deletion.
+     */
+    @Override
+    protected void doPost(
+            HttpServletRequest request,
+            HttpServletResponse response)
+            throws ServletException, IOException {
+
+        String path = request.getServletPath();
+
+        if ("/register".equals(path)) {
+
+            registerUser(request, response);
+
+        } else if ("/login".equals(path)) {
+
+            loginUser(request, response);
+
+        } else if ("/deleteAccount".equals(path)) {
+
+            HttpSession session = request.getSession(false);
+
+            if (session == null
+                    || !(session.getAttribute("userId") instanceof Long)) {
+
+                response.sendRedirect(
+                        request.getContextPath() + "/login");
+                return;
+            }
+
+            long id = (Long) session.getAttribute("userId");
+
+            deleteAccount(request, response, id);
+
+        } else {
+
+            response.sendError(HttpServletResponse.SC_NOT_FOUND);
+        }
+    }
+
+    /**
+     * Registers a new user after validating the submitted information.
+     */
+    private void registerUser(
+            HttpServletRequest request,
+            HttpServletResponse response)
+            throws ServletException, IOException {
+
+        String name = request.getParameter("name");
+        String userName = request.getParameter("userName");
+        String email = request.getParameter("email");
+        String password = request.getParameter("password");
+
+        if (isEmpty(name) || isEmpty(userName)
+                || isEmpty(email) || isEmpty(password)) {
+
+            sendError(request, response,
+                    "registerError",
+                    "All fields are required",
+                    "register");
+            return;
+        }
+
+        List<User> users = userService.getAllUsers();
+
+        boolean emailExists = users.stream()
+                .anyMatch(user ->
+                        email.equalsIgnoreCase(user.getEmail()));
+
+        if (emailExists) {
+            sendError(request, response,
+                    "userEmailError",
+                    "Email already exists",
+                    "register");
+            return;
+        }
+
+        boolean userNameExists = users.stream()
+                .anyMatch(user ->
+                        userName.equalsIgnoreCase(user.getUserName()));
+
+        if (userNameExists) {
+            sendError(request, response,
+                    "userNameError",
+                    "Username already exists",
+                    "register");
+            return;
+        }
+
+        User user = new User(null, name, userName, email, password);
+
+        boolean registered = userService.addUser(user);
+
+        if (registered) {
+
+            response.sendRedirect(
+                    request.getContextPath() + "/login");
+
+        } else {
+
+            sendError(request, response,
+                    "registerError",
+                    "Registration failed. Please try again.",
+                    "register");
+        }
+    }
+
+    /**
+     * Authenticates a user using their username and password.
+     */
+    private void loginUser(
+            HttpServletRequest request,
+            HttpServletResponse response)
+            throws ServletException, IOException {
+
+        String userName = request.getParameter("userName");
+        String password = request.getParameter("password");
+
+        if (isEmpty(userName) || isEmpty(password)) {
+
+            sendError(request, response,
+                    "loginError",
+                    "Username and password are required",
+                    "login");
+            return;
+        }
+
+        User existingUser =
+                userService.searchUserByUserName(userName);
+
+        if (existingUser == null) {
+
+            sendError(request, response,
+                    "userNameError",
+                    "Username is incorrect",
+                    "login");
+            return;
+        }
+
+        PasswordUtil passwordUtil = new PasswordUtil();
+
+        boolean correctPassword = passwordUtil.verifyPassword(
+                password,
+                existingUser.getPassword());
+
+        if (!correctPassword) {
+
+            sendError(request, response,
+                    "passwordError",
+                    "Password is incorrect",
+                    "login");
+            return;
+        }
+
+        HttpSession session = request.getSession();
+
+        session.setAttribute("userId", existingUser.getId());
+        session.setAttribute("userName", existingUser.getUserName());
+
+        response.sendRedirect(
+                request.getContextPath() + "/showItems");
+    }
+
+    /**
+     * Deletes the currently authenticated user's account.
+     *
+     * @param request the HTTP request
+     * @param response the HTTP response
+     * @param id the authenticated user's ID
+     */
+    private void deleteAccount(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            long id)
+            throws ServletException, IOException {
+
+        boolean isDeleted = userService.deleteUser(id);
+
+        if (isDeleted) {
+
+            logout(request);
+
+            response.sendRedirect(
+                    request.getContextPath() + "/login");
+
+        } else {
+
+            request.setAttribute(
+                    "deleteAccountError",
+                    "Account deletion failed. Please try again.");
+
+            request.getRequestDispatcher("/showItems")
+                   .forward(request, response);
+        }
+    }
+
+    /**
+     * Logs out the current user by invalidating their session.
+     *
+     * @param request the HTTP request containing the user's session
+     */
+    private void logout(HttpServletRequest request) {
+
+        HttpSession session = request.getSession(false);
+
+        if (session != null) {
+            session.invalidate();
+        }
+    }
+
+    /**
+     * Checks whether a string is null, empty, or contains only whitespace.
+     *
+     * @param value the string to validate
+     * @return true if the string is empty or null
+     */
+    private boolean isEmpty(String value) {
+        return value == null || value.trim().isEmpty();
+    }
+
+    /**
+     * Sets an error message as a request attribute and forwards
+     * the request to the specified authentication JSP.
+     *
+     * @param request the HTTP request
+     * @param response the HTTP response
+     * @param attributeName the request attribute name
+     * @param message the error message
+     * @param redirectPath the JSP page name inside the auth directory
+     */
+    private void sendError(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            String attributeName,
+            String message,
+            String redirectPath)
+            throws ServletException, IOException {
+
+        request.setAttribute(attributeName, message);
+
+        request.getRequestDispatcher(
+                "/auth/" + redirectPath + ".jsp")
+                .forward(request, response);
+    }
 }
