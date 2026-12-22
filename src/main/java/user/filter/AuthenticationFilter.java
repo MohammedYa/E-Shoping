@@ -2,6 +2,8 @@
 package user.filter;
 
 import java.io.IOException;
+import java.security.NoSuchAlgorithmException;
+import java.sql.SQLException;
 
 import javax.annotation.Resource;
 import javax.servlet.Filter;
@@ -11,12 +13,15 @@ import javax.servlet.ServletException;
 import javax.servlet.ServletRequest;
 import javax.servlet.ServletResponse;
 import javax.servlet.annotation.WebFilter;
+import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
 import javax.sql.DataSource;
 
 import user.model.User;
+import user.security.RememberMeUtil;
+import user.service.RememberMeService;
 import user.service.UserService;
 import user.service.UserServiceImpl;
 
@@ -25,6 +30,7 @@ import user.service.UserServiceImpl;
  *
  * Allows public resources without authentication and verifies that
  * authenticated users still exist in the database.
+ * Restores expired sessions using valid Remember Me tokens.
  */
 @WebFilter("/*")
 public class AuthenticationFilter implements Filter {
@@ -33,24 +39,31 @@ public class AuthenticationFilter implements Filter {
     private DataSource dataSource;
 
     private UserService userService;
+    private RememberMeService rememberMeService;
 
     /**
-     * Initializes the authentication filter and its UserService.
+     * Initializes the authentication filter and its services.
      *
      * @param filterConfig the filter configuration
      * @throws ServletException if initialization fails
      */
     @Override
     public void init(FilterConfig filterConfig) throws ServletException {
+
         userService = new UserServiceImpl(dataSource);
+
+        rememberMeService = new RememberMeService(
+                dataSource,
+                new RememberMeUtil()
+        );
     }
 
     /**
      * Checks whether the current request is allowed.
      *
      * Public resources are accessible without authentication.
-     * Protected resources require a valid session and an existing user
-     * record in the database.
+     * Protected resources require a valid session or a valid
+     * Remember Me token.
      *
      * @param request the incoming request
      * @param response the outgoing response
@@ -88,7 +101,7 @@ public class AuthenticationFilter implements Filter {
             return;
         }
 
-        // Verify that the session contains a valid user ID.
+        // First, check the existing session.
         if (session != null
                 && session.getAttribute("userId") instanceof Long) {
 
@@ -96,7 +109,6 @@ public class AuthenticationFilter implements Filter {
 
             User user = userService.searchUserByUserId(userId);
 
-            // Allow access only if the user still exists in the database.
             if (user != null) {
                 chain.doFilter(request, response);
                 return;
@@ -104,11 +116,99 @@ public class AuthenticationFilter implements Filter {
 
             // Invalidate the session if the user no longer exists.
             session.invalidate();
+            session = null;
+        }
+
+        // No valid session: try to restore authentication using the cookie.
+        String rememberMeToken = getRememberMeToken(httpRequest);
+
+        if (rememberMeToken != null) {
+
+            try {
+                Long userId =
+                        rememberMeService.getUserIdByToken(rememberMeToken);
+
+                if (userId != null) {
+
+                    User user = userService.searchUserByUserId(userId);
+
+                    if (user != null) {
+
+                        // Create a new session for the authenticated user.
+                        HttpSession newSession = httpRequest.getSession(true);
+
+                        newSession.setAttribute("userId", user.getId());
+                        newSession.setAttribute(
+                                "userName",
+                                user.getUserName()
+                        );
+
+                        chain.doFilter(request, response);
+                        return;
+                    }
+                }
+
+                // Remove an invalid or expired cookie.
+                clearRememberMeCookie(httpRequest, httpResponse);
+
+            } catch (SQLException | NoSuchAlgorithmException e) {
+                throw new ServletException(
+                        "Failed to validate Remember Me token", e);
+            }
         }
 
         // Redirect unauthenticated users to the login page.
         httpResponse.sendRedirect(
                 httpRequest.getContextPath() + "/login"
         );
+    }
+
+    /**
+     * Retrieves the Remember Me token from the request cookies.
+     *
+     * @param request the HTTP request
+     * @return the token value, or null if the cookie does not exist
+     */
+    private String getRememberMeToken(HttpServletRequest request) {
+
+        Cookie[] cookies = request.getCookies();
+
+        if (cookies == null) {
+            return null;
+        }
+
+        for (Cookie cookie : cookies) {
+
+            if ("rememberMeToken".equals(cookie.getName())) {
+                return cookie.getValue();
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Removes the Remember Me cookie from the browser.
+     *
+     * @param request the HTTP request
+     * @param response the HTTP response
+     */
+    private void clearRememberMeCookie(
+            HttpServletRequest request,
+            HttpServletResponse response) {
+
+        Cookie cookie = new Cookie("rememberMeToken", "");
+
+        cookie.setHttpOnly(true);
+        cookie.setSecure(request.isSecure());
+        cookie.setMaxAge(0);
+
+        String contextPath = request.getContextPath();
+
+        cookie.setPath(
+                contextPath.isEmpty() ? "/" : contextPath
+        );
+
+        response.addCookie(cookie);
     }
 }

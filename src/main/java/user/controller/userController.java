@@ -1,6 +1,12 @@
 
 package user.controller;
+import java.security.NoSuchAlgorithmException;
+import java.sql.SQLException;
 
+import javax.servlet.http.Cookie;
+
+import user.security.RememberMeUtil;
+import user.service.RememberMeService;
 import java.io.IOException;
 import java.util.List;
 
@@ -35,7 +41,7 @@ public class UserController extends HttpServlet {
 
     @Resource(name = "jdbc/test")
     private DataSource dataSource;
-
+    private RememberMeService rememberMeService;
     private UserService userService;
 
     /**
@@ -44,8 +50,12 @@ public class UserController extends HttpServlet {
     @Override
     public void init() throws ServletException {
         userService = new UserServiceImpl(dataSource);
-    }
 
+        rememberMeService = new RememberMeService(
+                dataSource,
+                new RememberMeUtil()
+        );
+    }
     /**
      * Handles GET requests for login, registration, and logout.
      */
@@ -69,7 +79,7 @@ public class UserController extends HttpServlet {
 
         } else if ("/logout".equals(path)) {
 
-            logout(request);
+            logout(request,response);
 
             response.sendRedirect(
                     request.getContextPath() + "/login");
@@ -199,6 +209,16 @@ public class UserController extends HttpServlet {
 
     /**
      * Authenticates a user using their username and password.
+     * @throws SQLException 
+     * @throws NoSuchAlgorithmException 
+     */
+    /**
+     * Authenticates a user using their username and password.
+     *
+     * @param request the HTTP request
+     * @param response the HTTP response
+     * @throws ServletException if authentication processing fails
+     * @throws IOException if a response operation fails
      */
     private void loginUser(
             HttpServletRequest request,
@@ -207,6 +227,9 @@ public class UserController extends HttpServlet {
 
         String userName = request.getParameter("userName");
         String password = request.getParameter("password");
+
+        boolean isRememberMe =
+                "true".equals(request.getParameter("rememberMe"));
 
         if (isEmpty(userName) || isEmpty(password)) {
 
@@ -244,6 +267,32 @@ public class UserController extends HttpServlet {
             return;
         }
 
+        // Create persistent login token only if Remember Me is selected.
+        if (isRememberMe) {
+            try {
+                String token = rememberMeService.createRememberMeToken(
+                        existingUser.getId());
+
+                Cookie rememberMeCookie =
+                        new Cookie("rememberMeToken", token);
+
+                rememberMeCookie.setHttpOnly(true);
+                rememberMeCookie.setSecure(request.isSecure());
+                rememberMeCookie.setMaxAge(3 * 24 * 60 * 60);
+
+                String contextPath = request.getContextPath();
+
+                rememberMeCookie.setPath(
+                        contextPath.isEmpty() ? "/" : contextPath);
+
+                response.addCookie(rememberMeCookie);
+
+            } catch (SQLException | NoSuchAlgorithmException e) {
+                throw new ServletException(
+                        "Failed to create Remember Me token", e);
+            }
+        }
+        // Create authenticated session.
         HttpSession session = request.getSession();
 
         session.setAttribute("userId", existingUser.getId());
@@ -252,7 +301,6 @@ public class UserController extends HttpServlet {
         response.sendRedirect(
                 request.getContextPath() + "/showItems");
     }
-
     /**
      * Deletes the currently authenticated user's account.
      *
@@ -270,7 +318,7 @@ public class UserController extends HttpServlet {
 
         if (isDeleted) {
 
-            logout(request);
+            logout(request,response);
 
             response.sendRedirect(
                     request.getContextPath() + "/login");
@@ -286,19 +334,65 @@ public class UserController extends HttpServlet {
         }
     }
 
-    /**
-     * Logs out the current user by invalidating their session.
-     *
-     * @param request the HTTP request containing the user's session
-     */
-    private void logout(HttpServletRequest request) {
 
-        HttpSession session = request.getSession(false);
+/**
+ * Logs out the current user by deleting the Remember Me token,
+ * clearing its browser cookie, and invalidating the session.
+ *
+ * @param request the HTTP request
+ * @param response the HTTP response
+ * @throws ServletException if token deletion fails
+ * @throws IOException if a response operation fails
+ */
+private void logout(
+        HttpServletRequest request,
+        HttpServletResponse response)
+        throws ServletException, IOException {
 
-        if (session != null) {
-            session.invalidate();
+    // Delete the persistent login token from the database.
+    Cookie[] cookies = request.getCookies();
+
+    if (cookies != null) {
+        for (Cookie cookie : cookies) {
+
+            if ("rememberMeToken".equals(cookie.getName())) {
+                try {
+                    rememberMeService.deleteRememberMeToken(
+                            cookie.getValue());
+
+                } catch (SQLException | NoSuchAlgorithmException e) {
+                    throw new ServletException(
+                            "Failed to delete Remember Me token", e);
+                }
+
+                // Remove the cookie from the browser.
+                Cookie expiredCookie =
+                        new Cookie("rememberMeToken", "");
+
+                expiredCookie.setHttpOnly(true);
+                expiredCookie.setSecure(request.isSecure());
+                expiredCookie.setMaxAge(0);
+
+                String contextPath = request.getContextPath();
+
+                expiredCookie.setPath(
+                        contextPath.isEmpty() ? "/" : contextPath);
+
+                response.addCookie(expiredCookie);
+                break;
+            }
         }
     }
+
+    // Invalidate the current session.
+    HttpSession session = request.getSession(false);
+
+    if (session != null) {
+        session.invalidate();
+    }
+
+    
+}
 
     /**
      * Changes the password of an existing user after validating
