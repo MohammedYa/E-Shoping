@@ -4,11 +4,9 @@
 
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
 <title>Reset Password</title>
 
 <style>
@@ -63,6 +61,19 @@ h1 {
     font-size: 14px;
     line-height: 1.6;
     margin-bottom: 30px;
+}
+
+/* Error message styling */
+.error-message {
+    background: #fff0f0;
+    color: #d93025;
+    border: 1px solid #ffcaca;
+    border-radius: 8px;
+    padding: 12px 15px;
+    margin-bottom: 20px;
+    font-size: 13px;
+    text-align: center;
+    line-height: 1.5;
 }
 
 .form-group {
@@ -150,12 +161,23 @@ input::placeholder {
         Enter your account information and choose a new password.
     </p>
 
+    <% 
+        String errorMessage = (String) request.getAttribute("errorMessage");
+
+        if (errorMessage != null) {
+    %>
+        <div class="error-message">
+            <%= errorMessage %>
+        </div>
+    <%
+        }
+    %>
+
     <form action="${pageContext.request.contextPath}/forgotPassword"
           method="post">
 
         <div class="form-group">
             <label for="userName">Username</label>
-
             <input type="text"
                    id="userName"
                    name="userName"
@@ -165,7 +187,6 @@ input::placeholder {
 
         <div class="form-group">
             <label for="email">Email Address</label>
-
             <input type="email"
                    id="email"
                    name="email"
@@ -175,7 +196,6 @@ input::placeholder {
 
         <div class="form-group">
             <label for="newPassword">New Password</label>
-
             <input type="password"
                    id="newPassword"
                    name="newPassword"

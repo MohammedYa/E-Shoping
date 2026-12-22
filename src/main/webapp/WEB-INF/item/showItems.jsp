@@ -446,7 +446,7 @@ tbody tr:hover {
                     My Account
                 </a>
 
-                <a href="${pageContext.request.contextPath}/changePassword">
+                <a href="${pageContext.request.contextPath}/forgotPassword">
                     <span class="dropdown-icon">🔒</span>
                     Change Password
                 </a>

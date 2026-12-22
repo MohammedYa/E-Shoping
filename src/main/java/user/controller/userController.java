@@ -26,7 +26,8 @@ import user.service.UserServiceImpl;
         "/register",
         "/login",
         "/deleteAccount",
-        "/logout"
+        "/logout",
+        "/forgotPassword"
 })
 public class UserController extends HttpServlet {
 
@@ -73,7 +74,12 @@ public class UserController extends HttpServlet {
             response.sendRedirect(
                     request.getContextPath() + "/login");
 
-        } else {
+        }else if ("/forgotPassword".equals(path)) {
+
+            request.getRequestDispatcher("auth/forgetPassword.jsp")
+                   .forward(request, response);
+
+        }else {
 
             response.sendError(HttpServletResponse.SC_NOT_FOUND);
         }
@@ -114,7 +120,11 @@ public class UserController extends HttpServlet {
 
             deleteAccount(request, response, id);
 
-        } else {
+        } else if ("/forgotPassword".equals(path)) {
+
+        	changePassword (request, response);
+
+        }else {
 
             response.sendError(HttpServletResponse.SC_NOT_FOUND);
         }
@@ -291,6 +301,84 @@ public class UserController extends HttpServlet {
     }
 
     /**
+     * Changes the password of an existing user after validating
+     * the user's username and email address.
+     *
+     * @param request the HTTP request
+     * @param response the HTTP response
+     * @throws IOException if a redirection or response operation fails
+     */
+    /**
+     * Changes the password of an existing user after validating
+     * the username and email address.
+     *
+     * @param request the HTTP request
+     * @param response the HTTP response
+     * @throws ServletException if forwarding the request fails
+     * @throws IOException if a redirection or forwarding operation fails
+     */
+    private void changePassword(
+            HttpServletRequest request,
+            HttpServletResponse response)
+            throws ServletException, IOException {
+
+        String userName = request.getParameter("userName");
+        String email = request.getParameter("email");
+        String newPassword = request.getParameter("newPassword");
+
+        // Validate required fields
+        if (userName == null || userName.isBlank()
+                || email == null || email.isBlank()
+                || newPassword == null || newPassword.isBlank()) {
+
+            sendError(request, response,
+                    "errorMessage",
+                    "All fields are required.",
+                    "forgetPassword");
+            return;
+        }
+
+        // Check whether the user exists
+        User user = checkUserExist(userName);
+
+        if (user == null) {
+            sendError(request, response,
+                    "errorMessage",
+                    "User not found.",
+                    "forgetPassword");
+            return;
+        }
+
+        // Verify email address
+        if (user.getEmail() == null
+                || !user.getEmail().equals(email)) {
+
+            sendError(request, response,
+                    "errorMessage",
+                    "Email does not match the username.",
+                    "forgetPassword");
+            return;
+        }
+
+        // Update password
+        boolean isUpdated = userService.changePassword(
+                user.getId(), newPassword);
+
+        if (isUpdated) {
+            request.getSession().setAttribute(
+                    "successMessage",
+                    "Password updated successfully. Please login.");
+
+            response.sendRedirect(request.getContextPath() + "/login");
+
+        } else {
+            sendError(request, response,
+                    "errorMessage",
+                    "Failed to update password.",
+                    "forgetPassword");
+        }
+    }
+    /**
      * Checks whether a string is null, empty, or contains only whitespace.
      *
      * @param value the string to validate
@@ -324,4 +412,8 @@ public class UserController extends HttpServlet {
                 "/auth/" + redirectPath + ".jsp")
                 .forward(request, response);
     }
+    private User checkUserExist(String userName) {
+    	
+		return this.userService.searchUserByUserName(userName);
+	}
 }

@@ -188,7 +188,10 @@ public class UserServiceImpl implements UserService {
                     connection.prepareStatement(UPDATE_USER_PASSWORD)
         ) {
 
-            statement.setString(1, newPassword);
+        	 String hashedPassword =
+                     passwordUtil.hashPassword(newPassword);
+
+            statement.setString(1, hashedPassword);
             statement.setLong(2, id);
 
             return statement.executeUpdate() > 0;
